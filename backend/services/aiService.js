@@ -5,7 +5,14 @@ const MODEL = 'llama-3.3-70b-versatile';
 
 const parseJSON = (text) => {
     const cleaned = text.replace(/```json|```/g, '').trim();
-    return JSON.parse(cleaned);
+    try {
+        return JSON.parse(cleaned);
+    } catch (err) {
+        // Some LLM responses include raw newlines/tabs inside string values,
+        // which breaks strict JSON parsing. Strip control characters and retry.
+        const fixed = cleaned.replace(/[\u0000-\u001F]+/g, ' ');
+        return JSON.parse(fixed);
+    }
 };
 
 const ask = async (prompt, max_tokens = 1024) => {
@@ -28,10 +35,22 @@ Return ONLY valid JSON (no extra text):
 {
   "summary": "improved summary here",
   "experience": [
-    { "company": "", "role": "", "startDate": "", "endDate": "", "current": false, "description": "improved bullet points" }
+    { "company": "", "role": "", "startDate": "", "endDate": "", "current": false, "description": "improved bullet points as a single string, separated by newlines" }
   ]
 }`;
-    return parseJSON(await ask(prompt, 1200));
+    const improved = await parseJSON(await ask(prompt, 1200));
+
+    // Normalize: some models return description as an array instead of a string
+    if (Array.isArray(improved.experience)) {
+        improved.experience = improved.experience.map(exp => ({
+            ...exp,
+            description: Array.isArray(exp.description)
+                ? exp.description.join('\n')
+                : exp.description,
+        }));
+    }
+
+    return improved;
 };
 
 const scoreResume = async (resume) => {
